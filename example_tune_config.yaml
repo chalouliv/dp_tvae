@@ -1,0 +1,37 @@
+# Hyperparameter tuning, run with `python tune.py`. Separate from config.yaml.
+# Trials train without DP, so the chosen hyperparameters are not covered by
+# any epsilon.
+
+study_name: tvae_single
+# The study is in <output_dir>/<study_name>/. A rerun with the same name adds
+# trials to it.
+output_dir: outputs/tuning
+seed: 42
+
+# As in config.yaml.
+data:
+  csv_path: ../input.csv
+  categorical_columns: [PTGENDER, DX_bl]
+  # Read only when model is conditional_tvae.
+  conditional_columns: [AGE, PTGENDER, DX_bl]
+
+# tvae or conditional_tvae.
+model: tvae
+# single: maximise the weighted mean of the metrics.
+# multi: one objective per metric, giving a Pareto front.
+mode: multi
+n_trials: 5
+# Seconds, or null for no limit.
+timeout: null
+# Every trial trains this long; epochs is not searched.
+epochs: 1000
+
+val_fraction: 0.2
+split_seed: 42
+# Synthetic draws, each the size of the validation split, averaged per score.
+n_draws: 3
+# pearson or spearman, for fid_2d.
+corr: pearson
+# Single mode only. A metric without a weight has weight 1.
+weights: {fid_1d: 1, fid_2d: 1}
+plots: true

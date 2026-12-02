@@ -1,0 +1,46 @@
+run:
+  preprocessing: true
+  training: true
+  generation: true
+  output_dir: outputs/run_001
+  seed: 42
+
+data:
+  csv_path: ../input.csv
+  # Every other column's type is detected by SDV, as in the baseline.
+  categorical_columns: [PTGENDER, DX_bl]
+  # Columns the conditional model takes as conditions. Read only when
+  # training.model is conditional_tvae.
+  conditional_columns: [AGE, PTGENDER, DX_bl]
+
+training:
+  # tvae: the unconditional DP TVAE, comparable with the baseline.
+  # conditional_tvae: the decoder also sees the conditional columns.
+  model: tvae
+  # conditional_tvae only. Probability that each conditional column is hidden
+  # from the decoder during training, so the model also learns to generate
+  # without it. 0.5 is a good starting value.
+  condition_dropout: 0.5
+  # TVAE architecture, the baseline's DEFAULT_PARAMS.
+  embedding_dim: 8
+  compress_dims: [32, 32]
+  decompress_dims: [32, 32]
+  l2scale: 1.0e-5
+  batch_size: 500
+  epochs: 800
+  loss_factor: 2
+  dp:
+    enabled: true
+    target_epsilon: 3.0
+    target_delta: 1.0e-5
+    max_grad_norm: 1.0
+
+generation:
+  n_samples: 2160
+  # true needs a conditional_tvae model. Conditional columns without an entry
+  # in conditions are drawn by the model. Values outside the training range
+  # are clipped to it.
+  conditional: false
+  conditions:
+    AGE: {distribution: normal, mean: 70, sd: 5}
+    DX_bl: {distribution: categorical, proportions: {CN: 0.4, MCI: 0.4, AD: 0.2}}
