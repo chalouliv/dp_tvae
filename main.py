@@ -1,3 +1,4 @@
+import argparse
 import random
 from pathlib import Path
 
@@ -22,8 +23,20 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
 
 
-def main() -> None:
-    config = yaml.safe_load(FPATH_CONFIG.read_text())
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Run the DP TVAE pipeline.", allow_abbrev=False
+    )
+    # A relative path resolves against the working directory, as in any shell
+    # command; paths inside the config still resolve against the repository root.
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=FPATH_CONFIG,
+        help="config file (default: config.yaml at the repository root)",
+    )
+    args = parser.parse_args(argv)
+    config = yaml.safe_load(args.config.expanduser().read_text())
     run_config = config["run"]
     dpath_output = DPATH_ROOT / Path(run_config["output_dir"]).expanduser()
 
@@ -38,3 +51,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
