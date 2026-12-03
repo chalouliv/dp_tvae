@@ -125,14 +125,6 @@ def fid_2d(
 METRICS: dict[str, Callable[..., float]] = {"fid_1d": fid_1d, "fid_2d": fid_2d}
 
 
-def check_weights(weights: dict[str, float]) -> None:
-    unknown = sorted(set(weights) - set(METRICS))
-    if unknown:
-        raise ValueError(
-            f"Unknown metrics in weights: {unknown}; known: {list(METRICS)}"
-        )
-
-
 def score_draws(
     real: pd.DataFrame, draws: list[pd.DataFrame], categorical: list[str], corr: str
 ) -> dict[str, float]:
@@ -141,10 +133,3 @@ def score_draws(
         name: float(np.mean([metric(real, draw, categorical, corr) for draw in draws]))
         for name, metric in METRICS.items()
     }
-
-
-def combine(scores: dict[str, float], weights: dict[str, float]) -> float:
-    """Weighted mean of the scores; a metric without a weight has weight 1."""
-    check_weights(weights)
-    weight = {name: weights.get(name, 1.0) for name in METRICS}
-    return sum(weight[name] * scores[name] for name in METRICS) / sum(weight.values())

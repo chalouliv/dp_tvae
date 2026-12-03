@@ -17,12 +17,35 @@ import pandas as pd
 import yaml
 
 from main import seed_everything
-from src.fidelity import METRICS, check_weights, combine, score_draws, to_eval_frame
+from src import fidelity, utility
+from src.fidelity import to_eval_frame
 from src.preprocessing import DPATH_ROOT, build_metadata
 from src.synthesizer import DPTVAESynthesizer
 from src.training import apply_training_config
 
 MODELS = ["tvae", "conditional_tvae"]
+
+
+def metric_names(tune_config: dict) -> list[str]:
+    """The fidelity metrics, then one utility score per utility target."""
+    return list(fidelity.METRICS) + utility.metric_names(
+        tune_config["utility"]["targets"]
+    )
+
+
+def check_weights(weights: dict[str, float], names: list[str]) -> None:
+    unknown = sorted(set(weights) - set(names))
+    if unknown:
+        raise ValueError(f"Unknown metrics in weights: {unknown}; known: {names}")
+
+
+def combine(
+    scores: dict[str, float], weights: dict[str, float], names: list[str]
+) -> float:
+    """Weighted mean of the scores; a metric without a weight has weight 1."""
+    check_weights(weights, names)
+    weight = {name: weights.get(name, 1.0) for name in names}
+    return sum(weight[name] * scores[name] for name in names) / sum(weight.values())
 
 
 def split_rows(
@@ -48,11 +71,11 @@ def preprocess(
 
 
 def suggest(trial: optuna.Trial, model: str) -> None:
-    trial.suggest_categorical("embedding_dim", [4, 8, 16])
+    trial.suggest_categorical("embedding_dim", [4, 8, 16, 32, 64, 128])
     trial.suggest_categorical("hidden_width", [32, 64, 128, 256])
     trial.suggest_int("hidden_depth", 1, 3)
     trial.suggest_float("l2scale", 1e-6, 1e-3, log=True)
-    trial.suggest_categorical("batch_size", [128, 256, 512, 1024])
+    trial.suggest_categorical("batch_size", [64, 128, 256, 500])
     trial.suggest_float("loss_factor", 0.5, 5.0, log=True)
     if model == "conditional_tvae":
         trial.suggest_float("condition_dropout", 0.1, 0.9)
@@ -98,8 +121,14 @@ def fit_and_score(
     tune_config: dict,
     val: pd.DataFrame,
     categorical: list[str],
-) -> dict[str, float]:
-    """Fit a copy of the unfitted synthesizer without DP and score it on val."""
+    reference_maes: dict[str, float],
+    seed: int,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Fit a copy of the unfitted synthesizer without DP and score it on val.
+
+    Returns the scores the objective uses and the raw utility values (such as
+    the MAE) that are only recorded.
+    """
     synthesizer = fit_trial(synthesizer, processed, params, tune_config)
     losses = synthesizer.get_loss_values()["Loss"].to_numpy(dtype=float)
     if not np.isfinite(losses).all():
@@ -116,10 +145,28 @@ def fit_and_score(
         if not np.isfinite(synth[numerical].to_numpy()).all():
             raise optuna.TrialPruned("non-finite synthetic values")
         draws.append(synth)
-    scores = score_draws(val, draws, categorical, tune_config["corr"])
+    scores = fidelity.score_draws(val, draws, categorical, tune_config["corr"])
+    raw = {}
+    utility_config = tune_config["utility"]
+    for target in utility_config["targets"]:
+        try:
+            score, target_raw = utility.score_draws(
+                draws,
+                val,
+                target,
+                utility_config,
+                categorical,
+                reference_maes.get(target),
+                seed,
+            )
+        except ValueError as e:
+            # For example, a draw holding a single class of the target.
+            raise optuna.TrialPruned(f"utility model for {target!r} failed: {e}")
+        scores[f"utility_{target}"] = score
+        raw |= target_raw
     if not all(math.isfinite(value) for value in scores.values()):
         raise optuna.TrialPruned(f"non-finite scores: {scores}")
-    return scores
+    return scores, raw
 
 
 def study_settings(tune_config: dict) -> dict:
@@ -128,11 +175,12 @@ def study_settings(tune_config: dict) -> dict:
         "model": tune_config["model"],
         "epochs": tune_config["epochs"],
         "mode": tune_config["mode"],
-        "metrics": list(METRICS),
+        "metrics": metric_names(tune_config),
         "weights": tune_config["weights"],
         "val_fraction": tune_config["val_fraction"],
         "split_seed": tune_config["split_seed"],
         "corr": tune_config["corr"],
+        "utility": tune_config["utility"],
     }
 
 
@@ -141,22 +189,18 @@ def create_study(tune_config: dict, dpath_study: Path) -> optuna.Study:
         "study_name": tune_config["study_name"],
         "storage": f"sqlite:///{dpath_study / 'study.db'}",
         "load_if_exists": True,
-        "sampler": optuna.samplers.TPESampler(
-            multivariate=True, seed=tune_config["seed"]
-        ),
         "pruner": optuna.pruners.NopPruner(),
     }
     settings = study_settings(tune_config)
+    names = metric_names(tune_config)
     match tune_config["mode"]:
         case "single":
             study = optuna.create_study(direction="maximize", **kwargs)
         case "multi":
-            study = optuna.create_study(
-                directions=["maximize"] * len(METRICS), **kwargs
-            )
+            study = optuna.create_study(directions=["maximize"] * len(names), **kwargs)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", optuna.exceptions.ExperimentalWarning)
-                study.set_metric_names(list(METRICS))
+                study.set_metric_names(names)
         case mode:
             raise ValueError(f"Unknown mode: {mode!r}")
 
@@ -167,6 +211,11 @@ def create_study(tune_config: dict, dpath_study: Path) -> optuna.Study:
             f"not {settings}. Use another study_name."
         )
     study.set_user_attr("settings", settings)
+    # Seeded past the existing trials, so a resumed study does not repeat the
+    # parameters of earlier runs.
+    study.sampler = optuna.samplers.TPESampler(
+        multivariate=True, seed=tune_config["seed"] + len(study.trials)
+    )
     return study
 
 
@@ -174,6 +223,30 @@ def write_best(params: dict, tune_config: dict, dpath: Path) -> None:
     dpath.mkdir(parents=True, exist_ok=True)
     best = {"training": training_section(params, tune_config)}
     (dpath / "best_params.yaml").write_text(yaml.safe_dump(best, sort_keys=False))
+
+
+def pareto_plot(study: optuna.Study):
+    """The Pareto front, or with more than 3 objectives, fidelity against utility.
+
+    Optuna draws at most 3 objectives, so 4 or more are reduced to the mean of
+    the fidelity scores and the mean of the utility scores. The highlighted
+    trials are still those on the front of all objectives.
+    """
+    names = study.metric_names
+    if len(names) <= 3:
+        return vis.plot_pareto_front(study)
+    fidelity_idx = [i for i, name in enumerate(names) if name in fidelity.METRICS]
+    utility_idx = [i for i, name in enumerate(names) if name not in fidelity.METRICS]
+
+    def targets(t: optuna.trial.FrozenTrial) -> tuple[float, float]:
+        return (
+            float(np.mean([t.values[i] for i in fidelity_idx])),
+            float(np.mean([t.values[i] for i in utility_idx])),
+        )
+
+    return vis.plot_pareto_front(
+        study, targets=targets, target_names=["fidelity (mean)", "utility (mean)"]
+    )
 
 
 def write_plots(study: optuna.Study, dpath_plots: Path) -> None:
@@ -190,7 +263,7 @@ def write_plots(study: optuna.Study, dpath_plots: Path) -> None:
             "contour": vis.plot_contour(study, params=["embedding_dim", "loss_factor"]),
         }
     else:
-        figs = {"pareto": vis.plot_pareto_front(study)}
+        figs = {"pareto": pareto_plot(study)}
         for i, name in enumerate(study.metric_names):
 
             def target(t: optuna.trial.FrozenTrial, i: int = i) -> float:
@@ -198,16 +271,20 @@ def write_plots(study: optuna.Study, dpath_plots: Path) -> None:
 
             labels = {"target": target, "target_name": name}
             figs[f"history_{name}"] = vis.plot_optimization_history(study, **labels)
-            figs[f"importance_{name}"] = vis.plot_param_importances(
-                study, evaluator=evaluator, **labels
-            )
+            complete = study.get_trials(states=[optuna.trial.TrialState.COMPLETE])
+            # fANOVA fails on a constant metric, such as a utility score clipped
+            # to 0 in every trial, and there is no importance to show.
+            if len({t.values[i] for t in complete}) > 1:
+                figs[f"importance_{name}"] = vis.plot_param_importances(
+                    study, evaluator=evaluator, **labels
+                )
             figs[f"slice_{name}"] = vis.plot_slice(study, **labels)
     for name, fig in figs.items():
         fig.write_html(dpath_plots / f"{name}.html")
 
 
-def print_trial(trial: optuna.trial.FrozenTrial) -> None:
-    scores = "  ".join(f"{name}={trial.user_attrs[name]:.4f}" for name in METRICS)
+def print_trial(trial: optuna.trial.FrozenTrial, names: list[str]) -> None:
+    scores = "  ".join(f"{name}={trial.user_attrs[name]:.4f}" for name in names)
     print(
         f"  trial {trial.number}: combined={trial.user_attrs['combined']:.4f}  "
         f"{scores}  seed={trial.user_attrs['seed']}"
@@ -220,8 +297,11 @@ def run(tune_config: dict, dpath_study: Path) -> None:
     model = tune_config["model"]
     if model not in MODELS:
         raise ValueError(f"Unknown model: {model!r}")
+    targets = tune_config["utility"]["targets"]
+    utility.check_targets(targets)
+    names = metric_names(tune_config)
     weights = tune_config["weights"]
-    check_weights(weights)
+    check_weights(weights, names)
     categorical = tune_config["data"]["categorical_columns"]
 
     data = pd.read_csv(DPATH_ROOT / Path(tune_config["data"]["csv_path"]).expanduser())
@@ -229,12 +309,19 @@ def run(tune_config: dict, dpath_study: Path) -> None:
         data, tune_config["val_fraction"], tune_config["split_seed"]
     )
     synthesizer, processed = preprocess(train, categorical)
+    train_eval = to_eval_frame(train, categorical)
     val_eval = to_eval_frame(val, categorical)
+    reference_maes = {
+        target: utility.mean_mae(train_eval, val_eval, target)
+        for target, spec in targets.items()
+        if spec["task"] == "regression"
+    }
 
     dpath_study.mkdir(parents=True, exist_ok=True)
     study = create_study(tune_config, dpath_study)
-    baseline = score_draws(
-        val_eval, [to_eval_frame(train, categorical)], categorical, tune_config["corr"]
+    # Fidelity only: utility is not compared with a model trained on real rows.
+    baseline = fidelity.score_draws(
+        val_eval, [train_eval], categorical, tune_config["corr"]
     )
     study.set_user_attr("baseline_train_vs_val", baseline)
     print(
@@ -248,18 +335,26 @@ def run(tune_config: dict, dpath_study: Path) -> None:
         seed_everything(seed)
         suggest(trial, model)
         try:
-            scores = fit_and_score(
-                synthesizer, processed, trial.params, tune_config, val_eval, categorical
+            scores, raw = fit_and_score(
+                synthesizer,
+                processed,
+                trial.params,
+                tune_config,
+                val_eval,
+                categorical,
+                reference_maes,
+                seed,
             )
         except optuna.TrialPruned as e:
             trial.set_user_attr("prune_reason", str(e))
             raise
-        for name, value in scores.items():
+        for name, value in (scores | raw).items():
             trial.set_user_attr(name, value)
-        trial.set_user_attr("combined", combine(scores, weights))
+        combined = combine(scores, weights, names)
+        trial.set_user_attr("combined", combined)
         if tune_config["mode"] == "single":
-            return combine(scores, weights)
-        return tuple(scores[name] for name in METRICS)
+            return combined
+        return tuple(scores[name] for name in names)
 
     study.optimize(
         objective, n_trials=tune_config["n_trials"], timeout=tune_config["timeout"]
@@ -272,12 +367,12 @@ def run(tune_config: dict, dpath_study: Path) -> None:
     if tune_config["mode"] == "single":
         best = study.best_trial
         print(f"\nBest trial of {len(complete)} completed:")
-        print_trial(best)
+        print_trial(best, names)
     else:
         front = sorted(study.best_trials, key=lambda t: -t.user_attrs["combined"])
         print(f"\nPareto front: {len(front)} of {len(complete)} completed trials:")
         for trial in front:
-            print_trial(trial)
+            print_trial(trial, names)
             write_best(
                 trial.params,
                 tune_config,

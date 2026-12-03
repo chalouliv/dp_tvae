@@ -4,10 +4,10 @@ from pathlib import Path
 import yaml
 
 FPATH_BASE = Path("config.yaml")
-DPATH_CONFIGS = Path("02_configs")
+DPATH_CONFIGS = Path("n2_configs")
 
-NAME_PATTERN = "outputs/n3_eps_{eps}_seed_{seed}"
-NAME_REGEX = re.compile(r"^outputs/n3_eps_(\d+|none)_seed_\d+$")
+NAME_PATTERN = "output/n2_eps_{eps}_seed_{seed}"
+NAME_REGEX = re.compile(r"^output/n2_eps_(\d+|none)_seed_\d+$")
 
 EPSILONS = [1, 2, 4, 8, 16, 32, "none"]
 SEEDS = [1,2,3,4,5]
