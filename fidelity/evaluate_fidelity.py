@@ -25,8 +25,8 @@ BASELINE = True
 ## Defaults when there is no config flag
 DEFAULTS = {
     "real": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/input_data/input_utility_1_train.csv"),
-    "synthetic_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/run_001_tvae_defaults"),
-    "out_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/run_001_tvae_defaults"),
+    "synthetic_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/conditional_test"),
+    "out_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/conditional_test"),
     "categorical": ["PTGENDER", "DX_bl"],
     "seed": 0 
 }
@@ -44,7 +44,7 @@ def load_config() -> dict:
         cfg["real"] = Path(big_cfg["data"]["csv_path"])
         cfg["synthetic_dir"] = Path(big_cfg["run"]["output_dir"])
         cfg["out_dir"] = Path(f"{big_cfg["run"]["output_dir"]}/fidelity")
-        cfg["categorical"] = [name for name, spec in big_cfg["data"]["columns"].items() if spec["type"] == "categorical"], 
+        cfg["categorical"] = big_cfg["data"]["categorical_columns"]
         cfg["seed"] = big_cfg["run"]["seed"]
     return cfg
 

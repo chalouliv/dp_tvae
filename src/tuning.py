@@ -71,22 +71,22 @@ def preprocess(
 
 
 def suggest(trial: optuna.Trial, model: str) -> None:
-    trial.suggest_categorical("embedding_dim", [4, 8, 16, 32, 64, 128])
-    trial.suggest_categorical("hidden_width", [32, 64, 128, 256])
-    trial.suggest_int("hidden_depth", 1, 3)
+    trial.suggest_categorical("embedding_dim", [4, 8])
+    trial.suggest_categorical("hidden_width", [32,64])
+    trial.suggest_int("hidden_depth", 2, 2)
     trial.suggest_float("l2scale", 1e-6, 1e-3, log=True)
-    trial.suggest_categorical("batch_size", [64, 128, 256, 500])
+    trial.suggest_categorical("batch_size", [500])
     trial.suggest_float("loss_factor", 0.5, 5.0, log=True)
-    if model == "conditional_tvae":
-        trial.suggest_float("condition_dropout", 0.1, 0.9)
+    #if model == "conditional_tvae":
+        #trial.suggest_float("condition_dropout", 0.1, 0.9)
 
 
 def training_section(params: dict, tune_config: dict) -> dict:
     """A `training` section as config.yaml has it, without `dp`."""
     dims = [params["hidden_width"]] * params["hidden_depth"]
     section = {"model": tune_config["model"]}
-    if tune_config["model"] == "conditional_tvae":
-        section["condition_dropout"] = params["condition_dropout"]
+    #if tune_config["model"] == "conditional_tvae":
+        #section["condition_dropout"] = params["condition_dropout"]
     return section | {
         "embedding_dim": params["embedding_dim"],
         "compress_dims": dims,
