@@ -44,8 +44,8 @@ DEFAULTS = {
     "synthetic_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/conditional_test_0.8drop"),
     "out_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/conditional_test_0.8drop"),
     "categorical": ["PTGENDER", "DX_bl"],
-    "conditional": True,
     "conditional_columns": ["DX_bl"],
+    "conditional": True,
     "conditions": {"DX_bl": {"distribution": "categorical", "proportions": {"CN": 0.5, "SMC": 0.1, "LMCI": 0.1, "EMCI": 0.1, "AD": 0.2}}},
     "seed": 0,
 }
@@ -65,8 +65,8 @@ def load_config() -> dict:
         cfg["synthetic_dir"] = Path(out)
         cfg["out_dir"] = Path(out) / "fidelity"
         cfg["categorical"] = big_cfg["data"]["categorical_columns"]
-        cfg["conditional"] = big_cfg["generation"]["conditional"]
         cfg["conditional_columns"] = big_cfg["data"]["conditional_columns"]
+        cfg["conditional"] = True
         ## target distribution per conditional column; missing -> that column's shift check is skipped
         cfg["conditions"] = big_cfg["generation"].get("conditions")
         cfg["seed"] = big_cfg["run"]["seed"]

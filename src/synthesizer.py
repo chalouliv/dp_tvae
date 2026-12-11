@@ -21,14 +21,12 @@ class DPTVAESynthesizer(TVAESynthesizer):
         dp: dict | None = None,
         model: str = "tvae",
         conditional_columns: list[str] | None = None,
-        condition_dropout: float | None = None,
         **kwargs,
     ):
         super().__init__(metadata, **kwargs)
         self.dp = dp
         self.model = model
         self.conditional_columns = conditional_columns
-        self.condition_dropout = condition_dropout
 
     def _fit(self, processed_data: pd.DataFrame) -> None:
         _validate_no_category_dtype(processed_data)
@@ -42,7 +40,6 @@ class DPTVAESynthesizer(TVAESynthesizer):
             case "conditional_tvae":
                 self._model = ConditionalDPTVAE(
                     conditional_columns=self.conditional_columns,
-                    condition_dropout=self.condition_dropout,
                     dp=self.dp,
                     **self._model_kwargs,
                 )
@@ -53,20 +50,16 @@ class DPTVAESynthesizer(TVAESynthesizer):
     def sample_conditional(self, conditions: pd.DataFrame) -> pd.DataFrame:
         """Sample one row per row of `conditions`, in original units.
 
-        `conditions` holds only the shown conditional columns; it may have no
-        columns, which hides every conditional column. In the output, the shown
-        columns hold the given values after SDV's rounding and clipping.
-        """
+        `conditions` holds a value for every conditional column. """
         if self.model != "conditional_tvae":
             raise ValueError(f"Model {self.model!r} is not conditional")
         if len(conditions.columns):
             processed = self._data_processor.transform(conditions, is_condition=True)
         else:
             processed = pd.DataFrame(index=conditions.index)
-        encoded, shown = self._model.encode_conditions(processed)
-        raw = self._model.sample_conditional(encoded, shown)
-        # Use the given values, not the decoded ones, which ctgan's inverse
-        # transform has noised.
+        raw = self._model.sample_conditional(self._model.encode_conditions(processed))
+        # Use the given values, not the decoded ones, which hold the float
+        # error of ctgan's encode-decode round trip.
         for name in processed.columns:
             raw[name] = processed[name].to_numpy()
         return self._data_processor.reverse_transform(raw)

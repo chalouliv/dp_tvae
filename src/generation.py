@@ -45,7 +45,7 @@ def draw_condition(
 def draw_conditions(
     generation_config: dict, synthesizer: DPTVAESynthesizer
 ) -> pd.DataFrame:
-    """One column per shown conditional column, `n_samples` rows."""
+    """One column per conditional column with a condition, `n_samples` rows."""
     if synthesizer.model != "conditional_tvae":
         raise ValueError(f"Model {synthesizer.model!r} is not conditional")
     n_samples = generation_config["n_samples"]
@@ -67,7 +67,7 @@ def draw_conditions(
 def run(config: dict, dpath_output: Path) -> None:
     generation_config = config["generation"]
     synthesizer = DPTVAESynthesizer.load(dpath_output / "training" / "synthesizer.pkl")
-    if generation_config["conditional"]:
+    if synthesizer.model == "conditional_tvae":
         conditions = draw_conditions(generation_config, synthesizer)
         synthetic = synthesizer.sample_conditional(conditions)
     else:

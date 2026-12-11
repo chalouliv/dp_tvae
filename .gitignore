@@ -1,0 +1,12 @@
+# Directories (anchored to the repo root)
+/.venv/
+/output/
+/logs/
+/*config*/
+/temp/
+
+# Config files
+__pycache__/
+config.yaml
+tune_config.yaml
+

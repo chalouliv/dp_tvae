@@ -29,14 +29,12 @@ def apply_training_config(synthesizer: DPTVAESynthesizer, config: dict) -> None:
     synthesizer.model = training_config["model"]
     if synthesizer.model == "conditional_tvae":
         synthesizer.conditional_columns = config["data"]["conditional_columns"]
-        synthesizer.condition_dropout = training_config["condition_dropout"]
 
 
 def model_record(synthesizer: DPTVAESynthesizer) -> dict:
     record = {"model": synthesizer.model}
     if synthesizer.model == "conditional_tvae":
         record["conditional_columns"] = synthesizer.conditional_columns
-        record["condition_dropout"] = synthesizer.condition_dropout
     return record
 
 

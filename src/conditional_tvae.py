@@ -1,4 +1,9 @@
-"""A conditional TVAE: the decoder also sees the conditional columns, as in CVAE2."""
+"""A conditional TVAE: a vanilla CVAE with ctgan's TVAE encoder and decoder.
+
+The encoder sees the whole row, conditional columns included, so it learns
+q(z | x, c). The decoder sees z and the conditional columns and reconstructs
+only the other columns, so it learns p(x | z, c).
+"""
 
 import numpy as np
 import pandas as pd
@@ -9,65 +14,31 @@ from torch import Tensor, nn
 
 from src.dp_tvae import DPTVAE, DPDecoder
 
-
-def span_owners(spans: list[tuple[int, int]]) -> Tensor:
-    """For each encoded condition dimension, the index of its conditional column."""
-    owners = [k for k, (start, end) in enumerate(spans) for _ in range(start, end)]
-    return torch.tensor(owners, dtype=torch.long)
-
-
-def decoder_input(
-    z: Tensor, conditions: Tensor, shown: Tensor, owners: Tensor
-) -> Tensor:
-    """Concatenate z, the condition spans with hidden ones zeroed, and the mask."""
-    return torch.cat([z, conditions * shown[:, owners], shown], dim=1)
-
-
 class ConditionalTVAEModule(nn.Module):
-    """TVAE whose decoder reads z, the shown condition spans and one mask bit each.
+    """TVAE whose decoder reads z and the condition spans of the encoded row.
 
-    `spans` holds each conditional column's (start, end) in the encoded row.
-    During training each conditional column is hidden independently with
-    probability `condition_dropout`; a hidden column's span is set to zero.
+    `condition_index` holds the positions of the conditional columns' spans in
+    the encoded row. The decoder outputs only the other positions.
     """
-
-    def __init__(
-        self,
-        encoder: Encoder,
-        decoder: DPDecoder,
-        spans: list[tuple[int, int]],
-        condition_dropout: float,
-    ):
+    def __init__(self, encoder: Encoder,decoder: DPDecoder,condition_index: list[int]):
         super().__init__()
         self.encoder = encoder
         self.decoder = decoder
-        self.n_conditions = len(spans)
-        self.condition_dropout = condition_dropout
-        index = [i for start, end in spans for i in range(start, end)]
-        self.register_buffer("condition_index", torch.tensor(index, dtype=torch.long))
-        self.register_buffer("owners", span_owners(spans))
+        self.register_buffer("condition_index", torch.tensor(condition_index, dtype=torch.long))
 
     def forward(self, real: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         mu, std, logvar = self.encoder(real)
         z = torch.randn_like(std) * std + mu
-        # The mask does not depend on the data, so it costs no privacy budget.
-        shown = (
-            torch.rand(real.shape[0], self.n_conditions, device=real.device)
-            >= self.condition_dropout
-        ).float()
-        h = decoder_input(z, real[:, self.condition_index], shown, self.owners)
+        h = torch.cat([z, real[:, self.condition_index]], dim=1)
         return self.decoder.seq(h), self.decoder.sigma_rows(z), mu, logvar
 
 
 class ConditionalDPTVAE(DPTVAE):
-    """`DPTVAE` with a conditional decoder. Training is `DPTVAE.fit` unchanged."""
-
-    def __init__(
-        self, conditional_columns: list[str], condition_dropout: float, **kwargs
-    ):
+    ## `DPTVAE` with a conditional decoder 
+    def __init__(self, conditional_columns: list[str], **kwargs):
         super().__init__(**kwargs)
         self.conditional_columns = list(conditional_columns)
-        self.condition_dropout = condition_dropout
+
 
     def _column_infos(self) -> dict:
         return {
@@ -76,7 +47,7 @@ class ConditionalDPTVAE(DPTVAE):
         }
 
     def categories(self, name: str) -> list:
-        """The categories of a discrete column, as fitted; empty for a continuous one."""
+        ## Returs the categories of a discrete columns and empty for a continuous one1
         info = self._column_infos()[name]
         if info.column_type == "continuous":
             return []
@@ -96,81 +67,88 @@ class ConditionalDPTVAE(DPTVAE):
         # Runs before the privacy engine is built, so a missing column spends
         # no budget.
         spans = self._condition_spans()
-        condition_width = sum(end - start for start, end in spans)
+        # Kept for the loss and for sampling. The encoder is not kept, as in ctgan.
+        self.condition_index = [i for start, end in spans for i in range(start, end)]
+        conditions = set(self.condition_index)
+        self.target_index = [i for i in range(data_dim) if i not in conditions]
+        if not self.target_index:
+            raise ValueError(
+                "Every column is conditional, so the decoder has nothing to "
+                f"reconstruct: {self.conditional_columns}"
+            )
+        self.target_info = [
+            info
+            for column, info in zip(
+                self.transformer._column_transform_info_list,
+                self.transformer.output_info_list,
+            )
+            if column.column_name not in self.conditional_columns
+        ]
         encoder = Encoder(data_dim, self.compress_dims, self.embedding_dim)
         self.decoder = DPDecoder(
-            self.embedding_dim + condition_width + len(spans),
+            self.embedding_dim + len(self.condition_index),
             self.decompress_dims,
-            data_dim,
+            len(self.target_index),
         )
-        # Kept for sampling. The encoder is not kept, as in ctgan.
-        self.condition_spans = spans
-        return ConditionalTVAEModule(
-            encoder, self.decoder, spans, self.condition_dropout
-        )
+        return ConditionalTVAEModule(encoder, self.decoder, self.condition_index)
+    
+    def _target(self, real: Tensor) -> Tensor:
+        return real[:, self.target_index]
 
-    def encode_conditions(
-        self, processed: pd.DataFrame
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Encode the columns in `processed` as in training; other columns are hidden.
+    def encode_conditions(self, processed: pd.DataFrame) -> np.ndarray:
+        """Encode every conditional column of `processed` as in training.
 
         `processed` holds condition values already transformed by SDV. Returns
-        the condition spans, with zeros for hidden columns, and the mask.
+        the condition spans in the order of `conditional_columns`.
         """
+        missing = [
+            name for name in self.conditional_columns if name not in processed.columns
+        ]
+        if missing:
+            raise ValueError(f"No condition given for conditional columns: {missing}")
         infos = self._column_infos()
-        n_rows = len(processed)
-        blocks, shown = [], []
+        blocks = []
         for name in self.conditional_columns:
             info = infos[name]
-            if name in processed.columns:
-                if info.column_type == "continuous":
-                    block = self.transformer._transform_continuous(
-                        info, processed[[name]]
-                    )
-                else:
-                    block = self.transformer._transform_discrete(
-                        info, processed[[name]]
-                    )
-                shown.append(np.ones(n_rows))
+            if info.column_type == "continuous":
+                blocks.append(
+                    self.transformer._transform_continuous(info, processed[[name]])
+                )
             else:
-                block = np.zeros((n_rows, info.output_dimensions))
-                shown.append(np.zeros(n_rows))
-            blocks.append(block)
-        conditions = np.hstack(blocks) if blocks else np.zeros((n_rows, 0))
-        mask = np.stack(shown, axis=1) if shown else np.zeros((n_rows, 0))
-        return conditions.astype("float32"), mask.astype("float32")
+                blocks.append(
+                    self.transformer._transform_discrete(info, processed[[name]])
+                )
+        return np.hstack(blocks).astype("float32")
+        
 
-    def sample_conditional(
-        self, conditions: np.ndarray, shown: np.ndarray
-    ) -> pd.DataFrame:
+    def sample_conditional(self, conditions: np.ndarray) -> pd.DataFrame:
         """Decode one row per condition row, in batches, as ctgan's `sample` does."""
         self.decoder.eval()
         # ctgan moves a loaded model to the GPU if there is one.
         device = self._device
         conditions_t = torch.from_numpy(conditions).to(device)
-        shown_t = torch.from_numpy(shown).to(device)
-        owners = span_owners(self.condition_spans).to(device)
         batches = []
         with torch.no_grad():
             for start in range(0, len(conditions), self.batch_size):
-                stop = start + self.batch_size
+                batch = conditions_t[start : start + self.batch_size]
                 # Drawn on the CPU from the seeded global generator, as in ctgan.
-                z = torch.randn(len(conditions_t[start:stop]), self.embedding_dim)
-                h = decoder_input(
-                    z.to(device), conditions_t[start:stop], shown_t[start:stop], owners
-                )
+                z = torch.randn(len(batch), self.embedding_dim)
+                h = torch.cat([z.to(device), batch], dim=1)
                 batches.append(torch.tanh(self.decoder.seq(h)).cpu().numpy())
-        data = (
-            np.concatenate(batches)
-            if batches
-            else np.zeros((0, self.transformer.output_dimensions))
-        )
-        return self.transformer.inverse_transform(
-            data, self.decoder.sigma.detach().cpu().numpy()
-        )
+        data = np.zeros((len(conditions), self.transformer.output_dimensions))
+        if batches:
+            data[:, self.target_index] = np.concatenate(batches)
+        data[:, self.condition_index] = conditions
+        # ctgan's inverse transform adds normal(0, sigma) noise to each
+        # continuous value; a zero sigma keeps the given conditions.
+        sigmas = np.zeros(self.transformer.output_dimensions)
+        sigmas[self.target_index] = self.decoder.sigma.detach().cpu().numpy()
+        return self.transformer.inverse_transform(data, sigmas)
 
-    @random_state
+
     def sample(self, samples: int) -> pd.DataFrame:
-        """Sample with every conditional column hidden. SDV's `sample` calls this."""
-        conditions, shown = self.encode_conditions(pd.DataFrame(index=range(samples)))
-        return self.sample_conditional(conditions, shown)
+        """SDV's `sample` calls this. The model cannot generate without conditions."""
+        raise ValueError(
+            "The conditional_tvae model needs a condition for every conditional "
+            f"column: {self.conditional_columns}"
+        )

@@ -71,23 +71,19 @@ def preprocess(
 
 
 def suggest(trial: optuna.Trial, model: str) -> None:
-    trial.suggest_categorical("embedding_dim", [4, 8])
-    trial.suggest_categorical("hidden_width", [32,64])
-    trial.suggest_int("hidden_depth", 2, 2)
+    trial.suggest_categorical("embedding_dim", [4, 8, 16, 32, 64, 128])
+    trial.suggest_categorical("hidden_width", [32, 64, 128, 256])
+    trial.suggest_int("hidden_depth", 1, 3)
     trial.suggest_float("l2scale", 1e-6, 1e-3, log=True)
-    trial.suggest_categorical("batch_size", [500])
+    trial.suggest_categorical("batch_size", [64, 128, 256, 500])
     trial.suggest_float("loss_factor", 0.5, 5.0, log=True)
-    #if model == "conditional_tvae":
-        #trial.suggest_float("condition_dropout", 0.1, 0.9)
 
 
 def training_section(params: dict, tune_config: dict) -> dict:
     """A `training` section as config.yaml has it, without `dp`."""
     dims = [params["hidden_width"]] * params["hidden_depth"]
-    section = {"model": tune_config["model"]}
-    #if tune_config["model"] == "conditional_tvae":
-        #section["condition_dropout"] = params["condition_dropout"]
-    return section | {
+    return {
+        "model": tune_config["model"],
         "embedding_dim": params["embedding_dim"],
         "compress_dims": dims,
         "decompress_dims": list(dims),
@@ -114,9 +110,24 @@ def fit_trial(
     return synthesizer
 
 
+def draw(
+    synthesizer: DPTVAESynthesizer, train_conditions: pd.DataFrame | None, n: int
+) -> pd.DataFrame:
+    """An unconditional draw, or with `train_conditions`, a draw conditioned on
+    `n` of its rows resampled with replacement from the seeded NumPy generator.
+    """
+    if train_conditions is None:
+        return synthesizer.sample(n)
+    rows = np.random.randint(len(train_conditions), size=n)
+    return synthesizer.sample_conditional(
+        train_conditions.iloc[rows].reset_index(drop=True)
+    )
+
+
 def fit_and_score(
     synthesizer: DPTVAESynthesizer,
     processed: pd.DataFrame,
+    train_conditions: pd.DataFrame | None,
     params: dict,
     tune_config: dict,
     val: pd.DataFrame,
@@ -137,7 +148,7 @@ def fit_and_score(
     draws = []
     for _ in range(tune_config["n_draws"]):
         try:
-            synth = synthesizer.sample(len(val))
+            synth = draw(synthesizer, train_conditions, len(val))
         except (RuntimeError, ValueError) as e:
             # For example, NaN probabilities in torch.multinomial.
             raise optuna.TrialPruned(f"sampling failed: {e}")
@@ -309,6 +320,12 @@ def run(tune_config: dict, dpath_study: Path) -> None:
         data, tune_config["val_fraction"], tune_config["split_seed"]
     )
     synthesizer, processed = preprocess(train, categorical)
+    # The conditional model cannot generate without conditions.
+    train_conditions = (
+        train[tune_config["data"]["conditional_columns"]]
+        if model == "conditional_tvae"
+        else None
+    )
     train_eval = to_eval_frame(train, categorical)
     val_eval = to_eval_frame(val, categorical)
     reference_maes = {
@@ -338,6 +355,7 @@ def run(tune_config: dict, dpath_study: Path) -> None:
             scores, raw = fit_and_score(
                 synthesizer,
                 processed,
+                train_conditions,
                 trial.params,
                 tune_config,
                 val_eval,

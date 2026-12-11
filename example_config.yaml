@@ -11,7 +11,7 @@ data:
   categorical_columns: [PTGENDER, DX_bl]
   # Columns the conditional model takes as conditions. Read only when
   # training.model is conditional_tvae.
-  conditional_columns: [AGE, PTGENDER, DX_bl]
+  conditional_columns: [AGE, DX_bl]
 
 training:
   # tvae: the unconditional DP TVAE, comparable with the baseline.
@@ -40,7 +40,6 @@ generation:
   # true needs a conditional_tvae model. Conditional columns without an entry
   # in conditions are drawn by the model. Values outside the training range
   # are clipped to it.
-  conditional: false
   conditions:
     AGE: {distribution: normal, mean: 70, sd: 5}
     DX_bl: {distribution: categorical, proportions: {CN: 0.4, MCI: 0.4, AD: 0.2}}

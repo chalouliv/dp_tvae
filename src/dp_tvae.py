@@ -93,11 +93,17 @@ class DPTVAE(TVAE):
         """Build the encoder and `self.decoder`, and return the module to train.
 
         The module's forward takes a batch of encoded rows and returns
-        `(rec, sigma_rows, mu, logvar)`.
+        `(rec, sigma_rows, mu, logvar)`. Also sets `target_info`, the
+        `output_info` of the columns `rec` reconstructs.
         """
         encoder = Encoder(data_dim, self.compress_dims, self.embedding_dim)
         self.decoder = DPDecoder(self.embedding_dim, self.decompress_dims, data_dim)
+        self.target_info = self.transformer.output_info_list
         return TVAEModule(encoder, self.decoder)
+
+    def _target(self, real: Tensor) -> Tensor:
+        """The part of each encoded row that the loss compares `rec` with."""
+        return real
 
     @random_state
     def fit(self, train_data: pd.DataFrame, discrete_columns=()) -> None:
@@ -135,11 +141,11 @@ class DPTVAE(TVAE):
                 rec, sigma_rows, mu, logvar = train_module(real)
                 reconstruction, kl = row_losses(
                     rec,
-                    real,
+                    self._target(real),
                     sigma_rows,
                     mu,
                     logvar,
-                    self.transformer.output_info_list,
+                    self.target_info,
                     self.loss_factor,
                 )
                 loss = reconstruction + kl
