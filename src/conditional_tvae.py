@@ -12,7 +12,7 @@ from ctgan.synthesizers.base import random_state
 from ctgan.synthesizers.tvae import Encoder
 from torch import Tensor, nn
 
-from src.dp_tvae import DPTVAE, DPDecoder
+from src.dp_tvae import DPTVAE, DPDecoder, sample_spans
 
 class ConditionalTVAEModule(nn.Module):
     """TVAE whose decoder reads z and the condition spans of the encoded row.
@@ -121,7 +121,7 @@ class ConditionalDPTVAE(DPTVAE):
         return np.hstack(blocks).astype("float32")
         
 
-    def sample_conditional(self, conditions: np.ndarray) -> pd.DataFrame:
+    def sample_conditional(self, conditions: np.ndarray, sample_modes: bool = True) -> pd.DataFrame:
         """Decode one row per condition row, in batches, as ctgan's `sample` does."""
         self.decoder.eval()
         # ctgan moves a loaded model to the GPU if there is one.
@@ -134,7 +134,8 @@ class ConditionalDPTVAE(DPTVAE):
                 # Drawn on the CPU from the seeded global generator, as in ctgan.
                 z = torch.randn(len(batch), self.embedding_dim)
                 h = torch.cat([z.to(device), batch], dim=1)
-                batches.append(torch.tanh(self.decoder.seq(h)).cpu().numpy())
+                fake = sample_spans(self.decoder.seq(h), self.target_info, sample_modes)
+                batches.append(fake.cpu().numpy())
         data = np.zeros((len(conditions), self.transformer.output_dimensions))
         if batches:
             data[:, self.target_index] = np.concatenate(batches)

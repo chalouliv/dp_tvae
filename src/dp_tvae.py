@@ -1,10 +1,11 @@
 """ctgan's TVAE with a DP-SGD training loop.
 
-Everything except `DPTVAE.fit` and the decoder's `sigma` layer is ctgan 0.13.0's.
+Everything except `DPTVAE.fit`, `DPTVAE.sample` and the decoder's `sigma` layer is ctgan 0.13.0's.
 """
 
 import secrets
 
+import numpy as np
 import pandas as pd
 import torch
 from ctgan.data_transformer import DataTransformer
@@ -12,7 +13,7 @@ from ctgan.synthesizers.base import random_state
 from ctgan.synthesizers.tvae import TVAE, Decoder, Encoder
 from opacus import PrivacyEngine
 from torch import Tensor, nn
-from torch.nn.functional import cross_entropy
+from torch.nn.functional import cross_entropy, one_hot
 from torch.utils.data import DataLoader, TensorDataset
 
 ## ctgan's starting value and clamp range for the decoder's output scales.
@@ -81,6 +82,29 @@ def row_losses(
     return reconstruction, kl
 
 
+def sample_spans(raw: Tensor, output_info: list, sample_modes: bool = True) -> Tensor:
+    ## Replaces ctgan's `torch.tanh(fake)` before `inverse_transform`.
+    ## `raw` is the decoder output before tanh; the loss trains softmax spans with cross-entropy
+    ## on these values, so they are logits. ctgan's inverse_transform takes the argmax of each
+    ## softmax span (the category of a discrete column, the Gaussian mode of a continuous one),
+    ## which gives every row the most likely value when the logits barely depend on z.
+    ## Here each span is instead one-hot of a draw from softmax(logits), so inverse_transform's
+    ## argmax returns the drawn value. Post-processing only: the DP guarantee is unchanged.
+    ## sample_modes=False draws discrete columns only and keeps argmax for continuous modes.
+    out = torch.tanh(raw)
+    st = 0
+    for column_info in output_info:
+        is_continuous = column_info[0].activation_fn == "tanh"  # [alpha (tanh), modes (softmax)]
+        for span_info in column_info:
+            ed = st + span_info.dim
+            if span_info.activation_fn == "softmax" and (sample_modes or not is_continuous):
+                probs = torch.softmax(raw[:, st:ed], dim=1)
+                drawn = torch.multinomial(probs, 1).squeeze(1)
+                out[:, st:ed] = one_hot(drawn, span_info.dim).to(out.dtype)
+            st = ed
+    return out
+
+
 class DPTVAE(TVAE):
     ## ctgan's TVAE trained with DP-SGD when `dp["enabled"]` is true
 
@@ -104,6 +128,25 @@ class DPTVAE(TVAE):
     def _target(self, real: Tensor) -> Tensor:
         """The part of each encoded row that the loss compares `rec` with."""
         return real
+
+    @random_state
+    def sample(self, samples: int, sample_modes: bool = True) -> pd.DataFrame:
+        """ctgan's `TVAE.sample`, with categories and modes drawn rather than argmax'd.
+
+        See `sample_spans`. `sample_modes=False` keeps ctgan's argmax for the
+        Gaussian mode of continuous columns.
+        """
+        self.decoder.eval()
+        steps = samples // self.batch_size + 1
+        data = []
+        with torch.no_grad():
+            for _ in range(steps):
+                noise = torch.randn(self.batch_size, self.embedding_dim).to(self._device)
+                fake, sigmas = self.decoder(noise)
+                fake = sample_spans(fake, self.transformer.output_info_list, sample_modes)
+                data.append(fake.cpu().numpy())
+        data = np.concatenate(data, axis=0)[:samples]
+        return self.transformer.inverse_transform(data, sigmas.detach().cpu().numpy())
 
     @random_state
     def fit(self, train_data: pd.DataFrame, discrete_columns=()) -> None:
