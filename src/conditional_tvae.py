@@ -8,11 +8,11 @@ only the other columns, so it learns p(x | z, c).
 import numpy as np
 import pandas as pd
 import torch
-from ctgan.synthesizers.base import random_state
 from ctgan.synthesizers.tvae import Encoder
 from torch import Tensor, nn
 
-from src.dp_tvae import DPTVAE, DPDecoder, sample_spans
+from src.dp_tvae import DPTVAE, DPDecoder
+
 
 class ConditionalTVAEModule(nn.Module):
     """TVAE whose decoder reads z and the condition spans of the encoded row.
@@ -20,11 +20,16 @@ class ConditionalTVAEModule(nn.Module):
     `condition_index` holds the positions of the conditional columns' spans in
     the encoded row. The decoder outputs only the other positions.
     """
-    def __init__(self, encoder: Encoder,decoder: DPDecoder,condition_index: list[int]):
+
+    def __init__(
+        self, encoder: Encoder, decoder: DPDecoder, condition_index: list[int]
+    ):
         super().__init__()
         self.encoder = encoder
         self.decoder = decoder
-        self.register_buffer("condition_index", torch.tensor(condition_index, dtype=torch.long))
+        self.register_buffer(
+            "condition_index", torch.tensor(condition_index, dtype=torch.long)
+        )
 
     def forward(self, real: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         mu, std, logvar = self.encoder(real)
@@ -34,11 +39,11 @@ class ConditionalTVAEModule(nn.Module):
 
 
 class ConditionalDPTVAE(DPTVAE):
-    ## `DPTVAE` with a conditional decoder 
+    """`DPTVAE` with a conditional decoder. Training is `DPTVAE.fit` unchanged."""
+
     def __init__(self, conditional_columns: list[str], **kwargs):
         super().__init__(**kwargs)
         self.conditional_columns = list(conditional_columns)
-
 
     def _column_infos(self) -> dict:
         return {
@@ -47,10 +52,12 @@ class ConditionalDPTVAE(DPTVAE):
         }
 
     def categories(self, name: str) -> list:
-        ## Returs the categories of a discrete columns and empty for a continuous one1
+        """The categories of a discrete or ordinal column; empty for a continuous one."""
         info = self._column_infos()[name]
         if info.column_type == "continuous":
             return []
+        if info.column_type == "ordinal":
+            return list(info.transform.categories_[0])
         return list(info.transform.dummies)
 
     def _condition_spans(self) -> list[tuple[int, int]]:
@@ -91,7 +98,7 @@ class ConditionalDPTVAE(DPTVAE):
             len(self.target_index),
         )
         return ConditionalTVAEModule(encoder, self.decoder, self.condition_index)
-    
+
     def _target(self, real: Tensor) -> Tensor:
         return real[:, self.target_index]
 
@@ -119,9 +126,8 @@ class ConditionalDPTVAE(DPTVAE):
                     self.transformer._transform_discrete(info, processed[[name]])
                 )
         return np.hstack(blocks).astype("float32")
-        
 
-    def sample_conditional(self, conditions: np.ndarray, sample_modes: bool = True) -> pd.DataFrame:
+    def sample_conditional(self, conditions: np.ndarray) -> pd.DataFrame:
         """Decode one row per condition row, in batches, as ctgan's `sample` does."""
         self.decoder.eval()
         # ctgan moves a loaded model to the GPU if there is one.
@@ -134,8 +140,7 @@ class ConditionalDPTVAE(DPTVAE):
                 # Drawn on the CPU from the seeded global generator, as in ctgan.
                 z = torch.randn(len(batch), self.embedding_dim)
                 h = torch.cat([z.to(device), batch], dim=1)
-                fake = sample_spans(self.decoder.seq(h), self.target_info, sample_modes)
-                batches.append(fake.cpu().numpy())
+                batches.append(torch.tanh(self.decoder.seq(h)).cpu().numpy())
         data = np.zeros((len(conditions), self.transformer.output_dimensions))
         if batches:
             data[:, self.target_index] = np.concatenate(batches)
@@ -145,7 +150,6 @@ class ConditionalDPTVAE(DPTVAE):
         sigmas = np.zeros(self.transformer.output_dimensions)
         sigmas[self.target_index] = self.decoder.sigma.detach().cpu().numpy()
         return self.transformer.inverse_transform(data, sigmas)
-
 
     def sample(self, samples: int) -> pd.DataFrame:
         """SDV's `sample` calls this. The model cannot generate without conditions."""
