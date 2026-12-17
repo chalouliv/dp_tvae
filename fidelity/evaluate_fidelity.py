@@ -24,9 +24,9 @@ BASELINE = True
 
 ## Defaults when there is no config flag
 DEFAULTS = {
-    "real": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/input_data/input_utility_1_train.csv"),
-    "synthetic_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/conditional_test"),
-    "out_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/conditional_test"),
+    "real": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/input_data/input_train_lr_combined.csv"),
+    "synthetic_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/try_now_combined"),
+    "out_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/try_now_combined/fidelity"),
     "categorical": ["PTGENDER", "DX_bl"],
     "seed": 0 
 }
