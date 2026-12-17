@@ -28,6 +28,7 @@ DEFAULTS = {
     "synthetic_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/try_now_combined"),
     "out_dir": Path("/home/chaliv/links/projects/rrg-jbpoline/chaliv/rotation_1/custom_TVAE/output/try_now_combined/fidelity"),
     "categorical": ["PTGENDER", "DX_bl"],
+    "ordinal": {},  ## column -> its categories, lowest first. Do not also list it in categorical
     "seed": 0 
 }
 
@@ -45,6 +46,7 @@ def load_config() -> dict:
         cfg["synthetic_dir"] = Path(big_cfg["run"]["output_dir"])
         cfg["out_dir"] = Path(f"{big_cfg["run"]["output_dir"]}/fidelity")
         cfg["categorical"] = big_cfg["data"]["categorical_columns"]
+        cfg["ordinal"] = big_cfg["data"].get("ordinal_columns") or {}  ## configs from before ordinal columns have no such key
         cfg["seed"] = big_cfg["run"]["seed"]
     return cfg
 
@@ -59,6 +61,21 @@ def load_data(cfg: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
         sys.exit(f"Error: Columns in real and synthetic datasets do not match")
 
     return real_df, synth_df
+
+## Replace each ordinal category with its rank (0 = lowest), so ordinal columns are scored
+## as numerical ones (KS, correlation), same as in tuning (src/fidelity.py)
+def ordinal_to_ranks(df: pd.DataFrame, categ: list[str], ordinal: dict[str, list]) -> pd.DataFrame:
+    df = df.copy()
+    for c, categories in ordinal.items():
+        if c not in df.columns:
+            sys.exit(f"Error: Ordinal column {c} is not in the data")
+        if c in categ:
+            sys.exit(f"Error: Column {c} is listed as both ordinal and categorical")
+        unlisted = set(df[c].dropna()) - set(categories)
+        if unlisted:
+            sys.exit(f"Error: Ordinal column {c} holds values not in its categories: {unlisted}")
+        df[c] = df[c].map({category: rank for rank, category in enumerate(categories)}).astype(float)
+    return df
 
 ## For comparison between categorical and numerical datasets, need to bin numerical data
 ## Make n bins of equal size based on values in the real data (can look at making it quantile) 
@@ -84,7 +101,7 @@ def binned_df(real_df: pd.DataFrame, synth_df: pd.DataFrame, categ : list[str], 
     return real_binned, synth_binned, edges 
 
 
-def score_one_dimensional(real: pd.DataFrame, synth: pd.DataFrame, categ: list[str]) -> pd.DataFrame: 
+def score_one_dimensional(real: pd.DataFrame, synth: pd.DataFrame, categ: list[str], ordinal: dict[str, list]) -> pd.DataFrame: 
     rows = []
     for c in real.columns: 
         if c in categ: 
@@ -92,7 +109,8 @@ def score_one_dimensional(real: pd.DataFrame, synth: pd.DataFrame, categ: list[s
         else: 
             metric, score = "KSComplement", KSComplement.compute(real_data=real[c], synthetic_data=synth[c])
         
-        rows.append({"column": c, "type": "categorical" if c in categ else "numerical",
+        col_type = "categorical" if c in categ else "ordinal" if c in ordinal else "numerical"
+        rows.append({"column": c, "type": col_type,
                      "metric": metric, "score": float(score)})
     return pd.DataFrame(rows)
 
@@ -133,11 +151,11 @@ def score_two_dimensional(real: pd.DataFrame, synth: pd.DataFrame, categ: list[s
     return pd.DataFrame(rows)
 
 
-def plot_distribution(real: pd.DataFrame, synth: pd.DataFrame, categ: list[str],
+def plot_distribution(real: pd.DataFrame, synth: pd.DataFrame, categ: list[str], ordinal: dict[str, list],
                       one_result: pd.DataFrame, out_dir: Path, n_plot_cols: int = 3,
                       labels: tuple[str, str] = ("Real", "Synthetic")) -> Path:
     """Written with CLAUDE: One subplot per column comparing real and synthetic, titled with its 1D score.
-    Numerical columns use the bin edges from binned_df. Saves distributions.png in out_dir."""
+    Numerical columns use the bin edges from binned_df, and ordinal columns show every category in order. Saves distributions.png in out_dir."""
     real_binned, synth_binned, edges = binned_df(real, synth, categ, N_BINS)
     columns = list(real.columns)
     scores = one_result.set_index("column")
@@ -163,6 +181,19 @@ def plot_distribution(real: pd.DataFrame, synth: pd.DataFrame, categ: list[str],
             ax.bar(x + width / 2, q.values, width, alpha=0.5, label=labels[1])
             many = len(levels) > 4
             ax.set_xticks(x, levels, rotation=45 if many else 0, ha="right" if many else "center")
+            ax.set_ylabel("Share of rows")
+        elif c in ordinal:
+            ## share of rows in each category, lowest to highest, including unused ones
+            levels = ordinal[c]
+            x = np.arange(len(levels))
+            p = real[c].value_counts(normalize=True).reindex(x, fill_value=0)
+            q = synth[c].value_counts(normalize=True).reindex(x, fill_value=0)
+            width = 0.4
+            ax.bar(x - width / 2, p.values, width, alpha=0.5, label=labels[0])
+            ax.bar(x + width / 2, q.values, width, alpha=0.5, label=labels[1])
+            step = int(np.ceil(len(levels) / 15))  ## label only some categories when there are many
+            many = len(levels) > 4
+            ax.set_xticks(x[::step], levels[::step], rotation=45 if many else 0, ha="right" if many else "center")
             ax.set_ylabel("Share of rows")
         else:
             ## density histograms on the real-data bin edges; synthetic values outside
@@ -193,7 +224,7 @@ def plot_distribution(real: pd.DataFrame, synth: pd.DataFrame, categ: list[str],
 
 def plot_contingency_heatmap(two_result: pd.DataFrame, out_dir: Path) -> Path | None:
     """Written with CLAUDE: Heatmap of the pairwise 2D scores from score_two_dimensional, one cell per column pair.
-    Numerical/numerical pairs show CorrelationSimilarity, any pair with a categorical column
+    Pairs of numerical or ordinal columns show CorrelationSimilarity, any pair with a categorical column
     shows ContingencySimilarity. Saves contingency_heatmap.png in out_dir."""
     if two_result.empty:  ## fewer than two columns, nothing to pair
         print("No column pairs to plot, skipping contingency heatmap")
@@ -226,7 +257,7 @@ def plot_contingency_heatmap(two_result: pd.DataFrame, out_dir: Path) -> Path | 
     ax.set_xticks(np.arange(len(names)), names, rotation=45, ha="right")
     ax.set_yticks(np.arange(len(names)), names)
     ax.set_title("Pairwise similarity (1 = real and synthetic match)\n"
-                 "numerical pairs: CorrelationSimilarity, otherwise: ContingencySimilarity",
+                 "numerical/ordinal pairs: CorrelationSimilarity, otherwise: ContingencySimilarity",
                  fontsize=10)
     fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="Score")
     fig.tight_layout()
@@ -244,13 +275,13 @@ def split_real(real: pd.DataFrame, seed: int) -> tuple[pd.DataFrame, pd.DataFram
     half = len(shuffled) // 2
     return shuffled.iloc[:half], shuffled.iloc[half:]
 
-def run_analysis(first: pd.DataFrame, second: pd.DataFrame, categ: list[str], out_dir: Path, labels: tuple[str, str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+def run_analysis(first: pd.DataFrame, second: pd.DataFrame, categ: list[str], ordinal: dict[str, list], out_dir: Path, labels: tuple[str, str]) -> tuple[pd.DataFrame, pd.DataFrame]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    one_result = score_one_dimensional(first, second, categ)
+    one_result = score_one_dimensional(first, second, categ, ordinal)
     one_result.to_csv(out_dir / "one_dimensional.csv", index=False, float_format="%.4f")
-    plot_distribution(first, second, categ, one_result, out_dir, labels=labels)
+    plot_distribution(first, second, categ, ordinal, one_result, out_dir, labels=labels)
 
     two_result = score_two_dimensional(first, second, categ, COEF)
     two_result.to_csv(out_dir / "two_dimensional.csv", index=False, float_format="%.4f")
@@ -267,15 +298,17 @@ def summarize(one_result: dict, two_result: dict) -> dict:
 def main():
     cfg = load_config()
     real_df, synth_df = load_data(cfg)
+    real_df = ordinal_to_ranks(real_df, cfg["categorical"], cfg["ordinal"])
+    synth_df = ordinal_to_ranks(synth_df, cfg["categorical"], cfg["ordinal"])
     out_dir = Path(cfg["out_dir"])
 
     ## Real vs synthetic
-    one_result, two_result = run_analysis(real_df, synth_df, cfg["categorical"], out_dir, labels = ("Real", "Synthetic"))
+    one_result, two_result = run_analysis(real_df, synth_df, cfg["categorical"], cfg["ordinal"], out_dir, labels = ("Real", "Synthetic"))
 
     ## Baseline: one half of the real data vs the other half
     if BASELINE:
         half_a, half_b = split_real(real_df, cfg["seed"])
-        base_one, base_two = run_analysis(half_a, half_b, cfg["categorical"], out_dir / "baseline", labels=("Real half A", "Real half B"))
+        base_one, base_two = run_analysis(half_a, half_b, cfg["categorical"], cfg["ordinal"], out_dir / "baseline", labels=("Real half A", "Real half B"))
 
 
 if __name__ == "__main__":

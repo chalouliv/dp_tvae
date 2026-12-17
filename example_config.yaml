@@ -9,6 +9,9 @@ data:
   csv_path: ../input.csv
   # Every other column's type is detected by SDV, as in the baseline.
   categorical_columns: [PTGENDER, DX_bl]
+  # Ordered categories, lowest first, encoded as ranks instead of one-hot, such as
+  # {DX_bl: [CN, SMC, EMCI, LMCI, AD]}.
+  ordinal_columns: {}
   # Columns the conditional model takes as conditions. Read only when
   # training.model is conditional_tvae.
   conditional_columns: [AGE, DX_bl]

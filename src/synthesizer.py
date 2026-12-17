@@ -10,23 +10,21 @@ from src.dp_tvae import DPTVAE
 
 
 class DPTVAESynthesizer(TVAESynthesizer):
-    """SDV's TVAESynthesizer whose model is a `DPTVAE` or a `ConditionalDPTVAE`.
-
-    The model settings may be left out until training sets them.
-    """
-
+    """SDV's TVAESynthesizer whose model is a `DPTVAE` or a `ConditionalDPTVAE`. """
     def __init__(
         self,
         metadata,
         dp: dict | None = None,
         model: str = "tvae",
         conditional_columns: list[str] | None = None,
+        ordinal_columns: dict[str, list] | None = None,
         **kwargs,
     ):
         super().__init__(metadata, **kwargs)
         self.dp = dp
         self.model = model
         self.conditional_columns = conditional_columns
+        self.ordinal_columns = ordinal_columns or {}
 
     def _fit(self, processed_data: pd.DataFrame) -> None:
         _validate_no_category_dtype(processed_data)
@@ -36,11 +34,16 @@ class DPTVAESynthesizer(TVAESynthesizer):
         )
         match self.model:
             case "tvae":
-                self._model = DPTVAE(dp=self.dp, **self._model_kwargs)
+                self._model = DPTVAE(
+                    dp=self.dp,
+                    ordinal_columns=self.ordinal_columns,
+                    **self._model_kwargs,
+                )
             case "conditional_tvae":
                 self._model = ConditionalDPTVAE(
                     conditional_columns=self.conditional_columns,
                     dp=self.dp,
+                    ordinal_columns=self.ordinal_columns,
                     **self._model_kwargs,
                 )
             case _:
@@ -50,7 +53,10 @@ class DPTVAESynthesizer(TVAESynthesizer):
     def sample_conditional(self, conditions: pd.DataFrame) -> pd.DataFrame:
         """Sample one row per row of `conditions`, in original units.
 
-        `conditions` holds a value for every conditional column. """
+        `conditions` holds a value for every conditional column. In the output,
+        the conditional columns hold the given values after SDV's rounding and
+        clipping.
+        """
         if self.model != "conditional_tvae":
             raise ValueError(f"Model {self.model!r} is not conditional")
         if len(conditions.columns):
