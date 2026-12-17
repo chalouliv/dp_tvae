@@ -20,7 +20,7 @@ class OrdinalDataTransformer(DataTransformer):
         name = data.columns[0]
         if name not in self._ordinal_columns:
             return super()._fit_discrete(data)
-        categories = np.array(self._ordinal_columns[name], dtype=object)
+        categories = (pd.Series(self._ordinal_columns[name]).astype(data[name].dtype).to_numpy(dtype=object)) 
         encoder = OrdinalEncoder(categories=[categories]).fit(categories[:, None])
         return ColumnTransformInfo(
             column_name=name,

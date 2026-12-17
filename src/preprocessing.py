@@ -1,8 +1,6 @@
 from pathlib import Path
-
 import pandas as pd
 from sdv.metadata import Metadata
-
 from src.synthesizer import DPTVAESynthesizer
 
 NAME = "preprocessing"
