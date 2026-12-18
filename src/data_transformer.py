@@ -1,4 +1,4 @@
-"""ctgan's DataTransformer with an ordinal column type."""
+## Adapted from ctgan's DataTransformer to encode ordinal columns as a scaled rank.
 
 import numpy as np
 import pandas as pd
@@ -6,11 +6,8 @@ from ctgan.data_transformer import ColumnTransformInfo, DataTransformer, SpanInf
 from sklearn.preprocessing import OrdinalEncoder
 
 class OrdinalDataTransformer(DataTransformer):
-    """ctgan's DataTransformer that encodes ordinal columns as a scaled rank.
-
-    `ordinal_columns` maps each ordinal column to its categories, lowest first.
-    A category is encoded as its rank, scaled to [-1, 1] for ctgan's tanh output.
-    """
+    ## `ordinal_columns` maps each ordinal column to its categories, lowest first.
+    ## A category is encoded as its rank, scaled to [-1, 1].
 
     def __init__(self, ordinal_columns: dict[str, list], **kwargs):
         super().__init__(**kwargs)
@@ -48,7 +45,6 @@ class OrdinalDataTransformer(DataTransformer):
         return encoder.inverse_transform(ranks)[:, 0]
 
     def inverse_transform(self, data: np.ndarray, sigmas: np.ndarray | None = None) -> pd.DataFrame:
-        """ctgan's, after adding the noise that it adds only to continuous columns."""
         if sigmas is not None and self._ordinal_columns:
             data = data.copy()
             start = 0

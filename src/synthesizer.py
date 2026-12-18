@@ -46,26 +46,15 @@ class DPTVAESynthesizer(TVAESynthesizer):
                     ordinal_columns=self.ordinal_columns,
                     **self._model_kwargs,
                 )
-            case _:
-                raise ValueError(f"Unknown model: {self.model!r}")
         self._model.fit(processed_data, discrete_columns=discrete_columns)
 
     def sample_conditional(self, conditions: pd.DataFrame) -> pd.DataFrame:
-        """Sample one row per row of `conditions`, in original units.
-
-        `conditions` holds a value for every conditional column. In the output,
-        the conditional columns hold the given values after SDV's rounding and
-        clipping.
-        """
-        if self.model != "conditional_tvae":
-            raise ValueError(f"Model {self.model!r} is not conditional")
+        ## Sample one row per row of `conditions`, in original units.
         if len(conditions.columns):
             processed = self._data_processor.transform(conditions, is_condition=True)
         else:
             processed = pd.DataFrame(index=conditions.index)
         raw = self._model.sample_conditional(self._model.encode_conditions(processed))
-        # Use the given values, not the decoded ones, which hold the float
-        # error of ctgan's encode-decode round trip.
         for name in processed.columns:
             raw[name] = processed[name].to_numpy()
         return self._data_processor.reverse_transform(raw)

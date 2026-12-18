@@ -1,8 +1,6 @@
 import json
 from pathlib import Path
-
 import pandas as pd
-
 from src.synthesizer import DPTVAESynthesizer
 
 ## From SDV's TVAE

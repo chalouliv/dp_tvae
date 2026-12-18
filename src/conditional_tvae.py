@@ -1,9 +1,7 @@
-"""A conditional TVAE: a vanilla CVAE with ctgan's TVAE encoder and decoder.
-
-The encoder sees the whole row, conditional columns included, so it learns
-q(z | x, c). The decoder sees z and the conditional columns and reconstructs
-only the other columns, so it learns p(x | z, c).
-"""
+## A conditional TVAE: a vanilla CVAE with ctgan's TVAE encoder and decoder.
+## The encoder sees the whole row, conditional columns included, so it learns
+## q(z | x, c). The decoder sees z and the conditional columns and reconstructs
+## only the other columns, so it learns p(x | z, c).
 
 import numpy as np
 import pandas as pd
@@ -13,14 +11,7 @@ from torch import Tensor, nn
 
 from src.dp_tvae import DPTVAE, DPDecoder
 
-
 class ConditionalTVAEModule(nn.Module):
-    """TVAE whose decoder reads z and the condition spans of the encoded row.
-
-    `condition_index` holds the positions of the conditional columns' spans in
-    the encoded row. The decoder outputs only the other positions.
-    """
-
     def __init__(
         self, encoder: Encoder, decoder: DPDecoder, condition_index: list[int]
     ):
@@ -39,8 +30,6 @@ class ConditionalTVAEModule(nn.Module):
 
 
 class ConditionalDPTVAE(DPTVAE):
-    """`DPTVAE` with a conditional decoder. Training is `DPTVAE.fit` unchanged."""
-
     def __init__(self, conditional_columns: list[str], **kwargs):
         super().__init__(**kwargs)
         self.conditional_columns = list(conditional_columns)
@@ -52,7 +41,7 @@ class ConditionalDPTVAE(DPTVAE):
         }
 
     def categories(self, name: str) -> list:
-        """The categories of a discrete or ordinal column; empty for a continuous one."""
+        ## Returns the categories of a discrete or ordinal column; empty for a continuous one.
         info = self._column_infos()[name]
         if info.column_type == "continuous":
             return []
@@ -65,24 +54,16 @@ class ConditionalDPTVAE(DPTVAE):
         for info in self.transformer._column_transform_info_list:
             starts[info.column_name] = (start, start + info.output_dimensions)
             start += info.output_dimensions
-        missing = [name for name in self.conditional_columns if name not in starts]
-        if missing:
-            raise ValueError(f"Conditional columns not in the data: {missing}")
         return [starts[name] for name in self.conditional_columns]
 
     def _build_module(self, data_dim: int) -> nn.Module:
         # Runs before the privacy engine is built, so a missing column spends
         # no budget.
         spans = self._condition_spans()
-        # Kept for the loss and for sampling. The encoder is not kept, as in ctgan.
+        # Kept for the loss and for sampling.
         self.condition_index = [i for start, end in spans for i in range(start, end)]
         conditions = set(self.condition_index)
         self.target_index = [i for i in range(data_dim) if i not in conditions]
-        if not self.target_index:
-            raise ValueError(
-                "Every column is conditional, so the decoder has nothing to "
-                f"reconstruct: {self.conditional_columns}"
-            )
         self.target_info = [
             info
             for column, info in zip(
@@ -103,16 +84,7 @@ class ConditionalDPTVAE(DPTVAE):
         return real[:, self.target_index]
 
     def encode_conditions(self, processed: pd.DataFrame) -> np.ndarray:
-        """Encode every conditional column of `processed` as in training.
-
-        `processed` holds condition values already transformed by SDV. Returns
-        the condition spans in the order of `conditional_columns`.
-        """
-        missing = [
-            name for name in self.conditional_columns if name not in processed.columns
-        ]
-        if missing:
-            raise ValueError(f"No condition given for conditional columns: {missing}")
+        ## Encode every conditional column of `processed` as in training.
         infos = self._column_infos()
         blocks = []
         for name in self.conditional_columns:
@@ -128,9 +100,8 @@ class ConditionalDPTVAE(DPTVAE):
         return np.hstack(blocks).astype("float32")
 
     def sample_conditional(self, conditions: np.ndarray) -> pd.DataFrame:
-        """Decode one row per condition row, in batches, as ctgan's `sample` does."""
+        ## Decode one row per condition row, in batches, as ctgan's `sample` does."""
         self.decoder.eval()
-        # ctgan moves a loaded model to the GPU if there is one.
         device = self._device
         conditions_t = torch.from_numpy(conditions).to(device)
         batches = []
