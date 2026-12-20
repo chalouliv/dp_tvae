@@ -46,3 +46,4 @@ def run(config: dict, dpath_output: Path) -> None:
     else:
         synthetic = synthesizer.sample(generation_config["n_samples"])
     synthetic.to_csv(dpath_output / "generation" / "synthetic.csv", index=False)
+    print(f"Done with generation. \n")

@@ -6,7 +6,7 @@ import numpy as np
 import torch
 import yaml
 
-from src import generation, preprocessing, training
+from src import generation, training
 from src.config_check import check_config
 
 DPATH_ROOT = Path(__file__).parent
