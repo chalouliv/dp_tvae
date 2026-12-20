@@ -38,6 +38,7 @@ def run(config: dict, dpath_output: Path) -> None:
         enable_gpu=False,
     )
     processed = synthesizer.preprocess(data)
+    metadata.save_to_json(dpath_preprocessing / "metadata.json")
     processed.to_pickle(dpath_preprocessing / "processed.pkl")
     synthesizer.save(dpath_preprocessing / "synthesizer.pkl")
     return print(f"Done with {NAME} \n")

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import pandas as pd
 from src.synthesizer import DPTVAESynthesizer
+from sdv.utils import load_synthesizer
 
 ## From SDV's TVAE
 TVAE_KEYS = [
@@ -13,7 +14,6 @@ TVAE_KEYS = [
     "epochs",
     "loss_factor",
 ]
-
 
 def apply_training_config(synthesizer: DPTVAESynthesizer, config: dict) -> None:
     training_config = config["training"]
@@ -28,18 +28,16 @@ def apply_training_config(synthesizer: DPTVAESynthesizer, config: dict) -> None:
     if synthesizer.model == "conditional_tvae":
         synthesizer.conditional_columns = config["data"]["conditional_columns"]
 
-
 def model_record(synthesizer: DPTVAESynthesizer) -> dict:
     record = {"model": synthesizer.model}
     if synthesizer.model == "conditional_tvae":
         record["conditional_columns"] = synthesizer.conditional_columns
     return record
 
-
 def run(config: dict, dpath_output: Path) -> None:
     dpath_preprocessing = dpath_output / "preprocessing"
     dpath_training = dpath_output / "training"
-    synthesizer = DPTVAESynthesizer.load(dpath_preprocessing / "synthesizer.pkl")
+    synthesizer = load_synthesizer(dpath_preprocessing / "synthesizer.pkl")
     processed = pd.read_pickle(dpath_preprocessing / "processed.pkl")
     apply_training_config(synthesizer, config)
     synthesizer.fit_processed_data(processed)

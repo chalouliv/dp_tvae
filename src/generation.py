@@ -2,6 +2,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from src.synthesizer import DPTVAESynthesizer
+from sdv.utils import load_synthesizer
 
 def draw_condition(
     name: str, spec: dict, sdtype: str, categories: list, n_samples: int
@@ -38,7 +39,7 @@ def draw_conditions(
 
 def run(config: dict, dpath_output: Path) -> None:
     generation_config = config["generation"]
-    synthesizer = DPTVAESynthesizer.load(dpath_output / "training" / "synthesizer.pkl")
+    synthesizer = load_synthesizer(dpath_output / "training" / "synthesizer.pkl")
     if synthesizer.model == "conditional_tvae":
         conditions = draw_conditions(generation_config, synthesizer)
         synthetic = synthesizer.sample_conditional(conditions)
