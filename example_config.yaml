@@ -1,5 +1,4 @@
 run:
-  preprocessing: true
   training: true
   generation: true
   output_dir: outputs/run_001

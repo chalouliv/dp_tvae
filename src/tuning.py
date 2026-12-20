@@ -19,9 +19,8 @@ import yaml
 from main import seed_everything
 from src import fidelity, utility
 from src.fidelity import to_eval_frame
-from src.preprocessing import DPATH_ROOT, build_metadata
 from src.synthesizer import DPTVAESynthesizer
-from src.training import apply_training_config
+from src.training import apply_training_config, build_metadata
 
 MODELS = ["tvae", "conditional_tvae"]
 
@@ -58,11 +57,11 @@ def split_rows(
 
 
 def preprocess(
-    train: pd.DataFrame, categorical_columns: list[str]
+    train: pd.DataFrame, categorical_columns: list[str], ordinal_columns: list[str]
 ) -> tuple[DPTVAESynthesizer, pd.DataFrame]:
     """An unfitted synthesizer whose SDV transformers saw only the training rows."""
     synthesizer = DPTVAESynthesizer(
-        build_metadata(train, categorical_columns),
+        build_metadata(train, categorical_columns, ordinal_columns),
         enforce_min_max_values=True,
         enforce_rounding=True,
         enable_gpu=False,
@@ -314,12 +313,13 @@ def run(tune_config: dict, dpath_study: Path) -> None:
     weights = tune_config["weights"]
     check_weights(weights, names)
     categorical = tune_config["data"]["categorical_columns"]
+    ordinal = tune_config["data"]["ordinal_columns"]
 
-    data = pd.read_csv(DPATH_ROOT / Path(tune_config["data"]["csv_path"]).expanduser())
+    data = pd.read_csv(Path(tune_config["data"]["csv_path"]).expanduser())
     train, val = split_rows(
         data, tune_config["val_fraction"], tune_config["split_seed"]
     )
-    synthesizer, processed = preprocess(train, categorical)
+    synthesizer, processed = preprocess(train, categorical, ordinal)
     # The conditional model cannot generate without conditions.
     train_conditions = (
         train[tune_config["data"]["conditional_columns"]]

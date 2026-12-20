@@ -144,7 +144,7 @@ class DPTVAE(TVAE):
 
         epoch_losses = []
         for epoch in range(self.epochs):
-            reconstruction_total, kl_total, n_rows = 0.0, 0.0, 0
+            reconstruction_total, kl_total, loss_total, n_rows = 0.0, 0.0, 0.0, 0
             for (real,) in loader:
                 optimizer.zero_grad()
                 rec, sigma_rows, mu, logvar = train_module(real)
@@ -163,10 +163,12 @@ class DPTVAE(TVAE):
                 self.decoder.sigma_head.weight.data.clamp_(SIGMA_MIN, SIGMA_MAX)
                 reconstruction_total += reconstruction.sum().item()
                 kl_total += kl.sum().item()
+                loss_total += loss.sum().item()
                 n_rows += real.shape[0]
+            mean_loss = loss_total / n_rows if n_rows else None
             mean_reconstruction = reconstruction_total / n_rows if n_rows else None
             mean_kl = kl_total / n_rows if n_rows else None
-            epoch_losses.append({"Epoch": epoch, "Reconstruction_Loss": mean_reconstruction, "KL_Loss": mean_kl})
+            epoch_losses.append({"Epoch": epoch, "Reconstruction_Loss": mean_reconstruction, "KL_Loss": mean_kl, "Loss": mean_loss})
         self.loss_values = pd.DataFrame(epoch_losses)
 
         optimizer.zero_grad(set_to_none=True)

@@ -59,7 +59,7 @@ def run(config: dict, dpath_output: Path) -> None:
 
     ## Preprocessing run 
     data_config = config["data"]
-    data = pd.read_csv(dpath_output / Path(data_config["csv_path"]).expanduser())
+    data = pd.read_csv(Path(data_config["csv_path"]).expanduser())
     ordinal_columns = data_config["ordinal_columns"]
     metadata = build_metadata(data, data_config["categorical_columns"], ordinal_columns)
     synthesizer = DPTVAESynthesizer(
