@@ -1,5 +1,8 @@
 import argparse
+import logging
+from datetime import datetime
 import random
+import time
 from pathlib import Path
 
 import numpy as np
@@ -15,12 +18,26 @@ WORKFLOWS = [
     ("training", training),
     ("generation", generation),
 ]
+LOGGER = logging.getLogger("custom_tvae")
 
 
 def seed_everything(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+
+def start_log(dpath_output: Path) -> None:
+    dpath_logs = dpath_output / "logs"
+    dpath_logs.mkdir(parents=True, exist_ok=True)
+    fpath_log = dpath_logs / f"run_{datetime.now():%Y%m%d_%H%M%S}.log"
+    handler = logging.FileHandler(fpath_log, encoding="utf-8")
+    # From libraries, keep only warnings and errors.
+    handler.addFilter(lambda r: r.name == LOGGER.name or r.levelno >= logging.WARNING)
+    logging.basicConfig(
+        format="%(asctime)s %(levelname)s %(message)s", handlers=[handler], force=True
+    )
+    LOGGER.setLevel(logging.INFO)
+    logging.captureWarnings(True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -55,13 +72,27 @@ def main(argv: list[str] | None = None) -> None:
     run_config = config["run"]
     dpath_output = DPATH_ROOT / Path(run_config["output_dir"]).expanduser()
 
-    seed_everything(run_config["seed"])
+    start_log(dpath_output)
+    start = time.perf_counter()
+    LOGGER.info(
+        "Run started with %s\n%s",
+        args.config,
+        yaml.safe_dump(config, sort_keys=False, allow_unicode=True),
+    )
 
-    for name, workflow in WORKFLOWS:
-        if not run_config[name]:
-            continue
-        (dpath_output / name).mkdir(parents=True, exist_ok=True)
-        workflow.run(config, dpath_output)
+    try:
+        seed_everything(run_config["seed"])
+
+        for name, workflow in WORKFLOWS:
+            if not run_config[name]:
+                continue
+            LOGGER.info("Step started: %s", name)
+            (dpath_output / name).mkdir(parents=True, exist_ok=True)
+            workflow.run(config, dpath_output)
+    except Exception:
+        LOGGER.exception("Run failed")
+        raise
+    LOGGER.info("Run finished in %.1f s", time.perf_counter() - start)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 from pathlib import Path
+import logging
 import numpy as np
 import pandas as pd
 from src.synthesizer import DPTVAESynthesizer
 from sdv.utils import load_synthesizer
 
+LOGGER = logging.getLogger("custom_tvae")
 def draw_condition(
     name: str, spec: dict, sdtype: str, categories: list, n_samples: int
 ) -> np.ndarray:
@@ -36,7 +38,6 @@ def draw_conditions(
         )
     return conditions
 
-
 def run(config: dict, dpath_output: Path) -> None:
     generation_config = config["generation"]
     synthesizer = load_synthesizer(dpath_output / "training" / "synthesizer.pkl")
@@ -45,5 +46,11 @@ def run(config: dict, dpath_output: Path) -> None:
         synthetic = synthesizer.sample_conditional(conditions)
     else:
         synthetic = synthesizer.sample(generation_config["n_samples"])
-    synthetic.to_csv(dpath_output / "generation" / "synthetic.csv", index=False)
+    fpath_synthetic = dpath_output / "generation" / "synthetic.csv"
+    synthetic.to_csv(fpath_synthetic, index=False)
+    LOGGER.info(
+        "Synthetic data written to %s: %d rows, %d columns",
+        fpath_synthetic,
+        *synthetic.shape,
+    )
     print(f"Done with generation. \n")

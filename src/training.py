@@ -1,5 +1,6 @@
 import json
-import os
+import logging
+import time
 from pathlib import Path
 import pandas as pd
 from sdv.metadata import Metadata
@@ -24,6 +25,7 @@ TVAE_KEYS = [
     "epochs",
     "loss_factor",
 ]
+LOGGER = logging.getLogger("custom_tvae")
 
 def build_metadata(
     data: pd.DataFrame,
@@ -88,9 +90,33 @@ def run(config: dict, dpath_output: Path) -> None:
 
     ## Training run 
     apply_training_config(synthesizer, config)
+    start = time.perf_counter()
     synthesizer.fit_processed_data(processed)
-    privacy = model_record(synthesizer) | synthesizer._model.privacy
+    duration = time.perf_counter() - start
     synthesizer.save(dpath_training / "synthesizer.pkl")
-    synthesizer.get_loss_values().to_csv(dpath_training / "loss.csv", index=False)
+
+    ## Privacy 
+    privacy = model_record(synthesizer) | synthesizer._model.privacy
     (dpath_training / "privacy.json").write_text(json.dumps(privacy, indent=2))
+
+    ## Loss values
+    losses = synthesizer.get_loss_values()
+    losses.to_csv(dpath_training / "loss.csv", index=False)
+
+    ## Log info
+    last = losses.iloc[-1]
+    LOGGER.info(
+        "Training finished: model=%s, epochs=%d, duration=%.1f s\n"
+        "  final losses: reconstruction=%s, KL=%s\n"
+        "  privacy: %s",
+        synthesizer.model,
+        len(losses),
+        duration,
+        last["Reconstruction_Loss"],
+        last["KL_Loss"],
+        f"epsilon={privacy['epsilon']}, delta={privacy['delta']}"
+        if privacy["dp_enabled"]
+        else "DP off",
+    )
+
     print(f"Done with training.")
