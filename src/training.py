@@ -4,6 +4,13 @@ from pathlib import Path
 import pandas as pd
 from sdv.metadata import Metadata
 from src.synthesizer import DPTVAESynthesizer
+import warnings
+
+## Hides warning during training all opacus warnings that need to be looked at, 
+## will need to be changed when finished 
+warnings.filterwarnings("ignore", message="Secure RNG turned off")
+warnings.filterwarnings("ignore", message="Optimal order is the largest alpha")
+warnings.filterwarnings("ignore", message="Full backward hook is firing")
 
 NAME = "training"
 TABLE_NAME = "table"
@@ -62,6 +69,12 @@ def run(config: dict, dpath_output: Path) -> None:
     data = pd.read_csv(Path(data_config["csv_path"]).expanduser())
     ordinal_columns = data_config["ordinal_columns"]
     metadata = build_metadata(data, data_config["categorical_columns"], ordinal_columns)
+    meta_path = dpath_training / "metadata.json"
+    if meta_path.exists():
+        meta_path.unlink()
+        print(f"metadata.json already existed in {dpath_training}. Deleting and replacing.")
+    metadata.save_to_json(dpath_training / "metadata.json")
+
     synthesizer = DPTVAESynthesizer(
         metadata,
         ordinal_columns=ordinal_columns,
@@ -70,14 +83,8 @@ def run(config: dict, dpath_output: Path) -> None:
         enable_gpu=False,
     )
     processed = synthesizer.preprocess(data)
-
-    ## Save 
-    if os.path.exists(dpath_training / "metadata.json"):
-        os.remove(dpath_training / "metadata.json") 
-        print(f"metadata.json already exited in {dpath_training}. Deleteing and replacing.")
-    metadata.save_to_json(dpath_training / "metadata.json")
     processed.to_pickle(dpath_training / "processed.pkl")
-    print(f"Done with preprocessing. \n")
+    print(f"Done with preprocessing.")
 
     ## Training run 
     apply_training_config(synthesizer, config)
@@ -86,4 +93,4 @@ def run(config: dict, dpath_output: Path) -> None:
     synthesizer.save(dpath_training / "synthesizer.pkl")
     synthesizer.get_loss_values().to_csv(dpath_training / "loss.csv", index=False)
     (dpath_training / "privacy.json").write_text(json.dumps(privacy, indent=2))
-    print(f"Done with training. \n")
+    print(f"Done with training.")
