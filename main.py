@@ -12,7 +12,6 @@ from src.config_check import check_config
 DPATH_ROOT = Path(__file__).parent
 FPATH_CONFIG = DPATH_ROOT / "config.yaml"
 WORKFLOWS = [
-    ("preprocessing", preprocessing),
     ("training", training),
     ("generation", generation),
 ]

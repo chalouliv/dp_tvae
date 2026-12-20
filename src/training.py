@@ -1,9 +1,12 @@
 import json
+import os
 from pathlib import Path
 import pandas as pd
+from sdv.metadata import Metadata
 from src.synthesizer import DPTVAESynthesizer
-from sdv.utils import load_synthesizer
 
+NAME = "training"
+TABLE_NAME = "table"
 ## From SDV's TVAE
 TVAE_KEYS = [
     "embedding_dim",
@@ -14,6 +17,22 @@ TVAE_KEYS = [
     "epochs",
     "loss_factor",
 ]
+
+def build_metadata(
+    data: pd.DataFrame,
+    categorical_columns: list[str],
+    ordinal_columns: dict[str, list],
+) -> Metadata:
+    metadata = Metadata.detect_from_dataframes({TABLE_NAME: data})
+    for (
+        name
+    ) in categorical_columns:  ## redundent just to make sure categorical are captured
+        metadata.update_column(name, sdtype="categorical", table_name=TABLE_NAME)
+    ## SDV has no ordinal type and passes categorical columns on unchanged.
+    for name in ordinal_columns:
+        metadata.update_column(name, sdtype="categorical", table_name=TABLE_NAME)
+    metadata.validate()
+    return metadata
 
 def apply_training_config(synthesizer: DPTVAESynthesizer, config: dict) -> None:
     training_config = config["training"]
@@ -35,13 +54,36 @@ def model_record(synthesizer: DPTVAESynthesizer) -> dict:
     return record
 
 def run(config: dict, dpath_output: Path) -> None:
-    dpath_preprocessing = dpath_output / "preprocessing"
+    ## Output directory
     dpath_training = dpath_output / "training"
-    synthesizer = load_synthesizer(dpath_preprocessing / "synthesizer.pkl")
-    processed = pd.read_pickle(dpath_preprocessing / "processed.pkl")
+
+    ## Preprocessing run 
+    data_config = config["data"]
+    data = pd.read_csv(dpath_output / Path(data_config["csv_path"]).expanduser())
+    ordinal_columns = data_config["ordinal_columns"]
+    metadata = build_metadata(data, data_config["categorical_columns"], ordinal_columns)
+    synthesizer = DPTVAESynthesizer(
+        metadata,
+        ordinal_columns=ordinal_columns,
+        enforce_min_max_values=True,
+        enforce_rounding=True,
+        enable_gpu=False,
+    )
+    processed = synthesizer.preprocess(data)
+
+    ## Save 
+    if os.path.exists(dpath_training / "metadata.json"):
+        os.remove(dpath_training / "metadata.json") 
+        print(f"metadata.json already exited in {dpath_training}. Deleteing and replacing.")
+    metadata.save_to_json(dpath_training / "metadata.json")
+    processed.to_pickle(dpath_training / "processed.pkl")
+    print(f"Done with preprocessing. \n")
+
+    ## Training run 
     apply_training_config(synthesizer, config)
     synthesizer.fit_processed_data(processed)
     privacy = model_record(synthesizer) | synthesizer._model.privacy
     synthesizer.save(dpath_training / "synthesizer.pkl")
     synthesizer.get_loss_values().to_csv(dpath_training / "loss.csv", index=False)
     (dpath_training / "privacy.json").write_text(json.dumps(privacy, indent=2))
+    print(f"Done with training. \n")
